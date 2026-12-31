@@ -200,11 +200,24 @@ function send(url, data, onProgress) {
     x.onload = () => {
       let j = {};
       try { j = JSON.parse(x.responseText); } catch {}
-      if (x.status === 200) ok(j);
-      else fail(Error(j.error || (x.status === 413 ? 'These files are larger than ' + MAX_MB + ' MB.' : 'The files could not be sent. Please try again.')));
+      if (x.status === 200 && j.id) ok(j);
+      else fail(Error(j.error || (x.status === 413 ? 'Your upload is too big. The limit is ' + MAX_MB + ' MB.' : 'The files could not be sent. Please try again.')));
     };
     x.send(data);
   });
+}
+// A phone may lose signal, or a small server may pause: keep asking before giving up.
+async function status(id, box) {
+  let missing = 0;
+  for (const start = Date.now(); Date.now() - start < 90000; await new Promise(ok => setTimeout(ok, 2500))) {
+    try {
+      const r = await fetch('/status/' + id);
+      if (r.ok) return await r.json();
+      if (r.status === 404 && ++missing > 2) break;
+    } catch {}
+    show(box, 'Waiting for the server…');
+  }
+  throw Error('The server restarted before it finished. Please try again, with fewer pages if it keeps happening.');
 }
 async function run(url, data, box, label, unit, onUpdate = () => {}) {
   const bar = box.querySelector('progress');
@@ -219,9 +232,7 @@ async function run(url, data, box, label, unit, onUpdate = () => {}) {
     bar.removeAttribute('value'); show(box, label);
     for (;;) {
       await new Promise(ok => setTimeout(ok, 700));
-      const s = await fetch('/status/' + j.id);
-      if (!s.ok) throw Error('The app was restarted. Please try again.');
-      const job = {...await s.json(), id: j.id};
+      const job = {...await status(j.id, box), id: j.id};
       onUpdate(job);
       if (job.state === 'error') throw Error(job.error);
       if (job.state === 'done') { show(box, ''); return job; }
@@ -280,7 +291,7 @@ async function load(asImages) {
 function take(list) {
   if (busy || !list.length) return;
   const mb = [...list].reduce((n, f) => n + f.size, 0) / 1048576;
-  if (mb > MAX_MB) { show($('fileStatus'), `This is ${Math.ceil(mb)} MB, and the limit is ${MAX_MB} MB.`, true); return; }
+  if (mb > MAX_MB) { show($('fileStatus'), `${list.length > 1 ? 'These files are' : 'This file is'} too big: ${Math.ceil(mb)} MB. The limit is ${MAX_MB} MB${list.length > 1 ? ' in total' : ''}.`, true); return; }
   files = [...list].sort((a, b) => a.name.localeCompare(b.name, undefined, {numeric: true}));
   load(false);
 }

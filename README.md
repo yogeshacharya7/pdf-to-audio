@@ -20,4 +20,4 @@ Turns a PDF, pictures (JPG, PNG) or pasted text into an MP3 you can play or down
 - Start command: `gunicorn app:app --workers 1 --threads 8 --timeout 300 --bind 0.0.0.0:$PORT`
   (keep one worker: jobs are held in memory)
 - Environment variable: `APP_PASSWORD`. The app stays locked until it is set.
-- Uploads are limited to 100 MB and audio is deleted after an hour.
+- Uploads are limited to 50 MB and audio is deleted after an hour.

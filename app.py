@@ -1,6 +1,9 @@
 import hmac
+import json
 import os
 import re
+import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -9,7 +12,7 @@ import zipfile
 
 from flask import Flask, Response, abort, jsonify, render_template, request, send_file
 
-import extract
+import pages
 import speech
 
 BASE = os.path.dirname(os.path.abspath(__file__))
@@ -20,14 +23,14 @@ HOSTED = bool(os.environ.get("RENDER"))  # Render sets this itself
 PASSWORD = os.environ.get("APP_PASSWORD", "")
 KEEP_SECONDS = 3600
 
-MAX_MB = 100 if HOSTED else 200
+MAX_MB = 50 if HOSTED else 200
 
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = (MAX_MB + 1) * 1024 * 1024  # a little room for the form itself
 app.config["MAX_FORM_MEMORY_SIZE"] = 50 * 1024 * 1024
 jobs = {}
 ALLOWED = (".pdf", ".jpg", ".jpeg", ".png")
-reading = threading.Lock()  # the PDF library must not be used by two threads at once
+reading = threading.Lock()  # one document at a time, to spare a small server
 
 
 @app.before_request
@@ -76,13 +79,26 @@ def index():
 
 
 def store(file):
-    """A server has little memory, so uploads go to disk there and are deleted once read."""
-    if not HOSTED:
-        return file.read()
     fd, path = tempfile.mkstemp()
     os.close(fd)
     file.save(path)
     return path
+
+
+def read_files(files, force_ocr, first_page, job):
+    """Read files in a separate process. Inside this one, OCR would freeze the whole app."""
+    with subprocess.Popen([sys.executable, os.path.join(BASE, "extract.py")],
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as p:
+        json.dump({"files": files, "force_ocr": force_ocr, "first_page": first_page}, p.stdin)
+        p.stdin.close()
+        for line in p.stdout:
+            update = json.loads(line)
+            if "error" in update:
+                raise ValueError(update["error"])
+            if "text" in update:
+                return update
+            job.update(update)
+    raise RuntimeError("Reading stopped, probably because the server ran out of memory. Try fewer pages at a time.")
 
 
 @app.post("/extract")
@@ -97,16 +113,14 @@ def extract_route():
     def work(job):
         try:
             with reading:
-                text, pages, ocr = extract.extract(
-                    sources, force_ocr, lambda d, t: job.update(done=d, total=t), first_page)
+                result = read_files(sources, force_ocr, first_page, job)
         finally:
             for source, _ in sources:
-                if isinstance(source, str):
-                    os.remove(source)
-        if not text.strip():
+                os.remove(source)
+        if not result["text"].strip():
             raise ValueError("No readable text was found.")
-        langs = list(dict.fromkeys(lang for lang, _ in speech.segments(extract.without_marks(text))))
-        job.update(text=text, pages=pages, ocr_pages=ocr, languages=langs)
+        langs = list(dict.fromkeys(lang for lang, _ in speech.segments(pages.without_marks(result["text"]))))
+        job.update(result, languages=langs)
 
     return start(work)
 
@@ -132,7 +146,7 @@ def voice_settings():
 
 @app.post("/sample")
 def sample_route():
-    text = speech.sample_text(extract.without_marks(form_text())) or "नमस्ते! यो मेरो आवाज हो। Hello, this is my voice."
+    text = speech.sample_text(pages.without_marks(form_text())) or "नमस्ते! यो मेरो आवाज हो। Hello, this is my voice."
     try:
         return Response(speech.synthesize(text, **voice_settings()), mimetype="audio/mpeg")
     except Exception as e:
@@ -162,14 +176,14 @@ def speak_route():
             # A new list each time, because the page may be reading the old one.
             job["tracks"] = job["tracks"] + [{"title": f"{title}.mp3", "file": file}]
 
-        pages = extract.split_pages(text)
-        if separate and len(pages) > 1:
-            job["total"] = len(pages)
-            for i, (number, page_text) in enumerate(pages, 1):
+        parts = pages.split_pages(text)
+        if separate and len(parts) > 1:
+            job["total"] = len(parts)
+            for i, (number, page_text) in enumerate(parts, 1):
                 add(f"{name} - page {number or 1}", page_text, lambda d, t: None)
                 job["done"] = i
         else:
-            add(name, extract.without_marks(text), lambda d, t: job.update(done=d, total=t))
+            add(name, pages.without_marks(text), lambda d, t: job.update(done=d, total=t))
 
     return start(work)
 

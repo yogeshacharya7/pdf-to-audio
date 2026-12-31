@@ -32,7 +32,7 @@ EVERY_LANGUAGE = {
 HINDI_SPEAKERS = {"Swara": "hi-IN-SwaraNeural", "Madhur": "hi-IN-MadhurNeural"}
 VOICES = ("Female", "Male", *EVERY_LANGUAGE, *HINDI_SPEAKERS)
 TONES = {"deep": "-20Hz", "normal": "+0Hz", "bright": "+25Hz"}
-CHUNK = 1500
+CHUNK = 600  # small pieces, so even one page is made in parallel
 PARALLEL = 4
 _voices = None
 
