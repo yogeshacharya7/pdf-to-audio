@@ -1,0 +1,12 @@
+# PDF to Audio
+
+Turns a PDF, pictures (JPG, PNG) or pasted text into an MP3 you can play or download. The language is detected from the text.
+
+1. Double-click `start.bat`. The page opens at http://127.0.0.1:5055
+2. Choose a PDF or pictures, or paste text. Check or edit the text, and click **Create audio**.
+3. Play it or click **Download MP3**. Copies are also kept in `output/`.
+
+- Scanned pages are read with OCR (English and Nepali).
+- Old Nepali fonts (Preeti, Kantipur, Sagarmatha, PCS Nepali, Himali) are converted to Unicode.
+- If the text looks wrong, tick **Read PDF pages as images**.
+- Speech uses Microsoft Edge's online voices: it needs internet, and the text is sent to Microsoft.
