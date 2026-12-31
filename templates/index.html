@@ -4,77 +4,166 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>PDF to Audio</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%232342b0'/><path d='M12 9l12 7-12 7z' fill='white'/></svg>">
 <style>
-:root { color-scheme: light dark; --accent: light-dark(#0b6b5d, #5cc9b6); --on: light-dark(#fff, #06231f); --line: light-dark(#c9d1cf, #3b4644); --bad: light-dark(#b3261e, #ff9a92); }
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#e9edf4, #10141d);
+  --sheet: light-dark(#fff, #1a202c);
+  --ink: light-dark(#172033, #e6eaf3);
+  --soft: light-dark(#56617a, #a0abc2);
+  --line: light-dark(#cfd6e3, #333d50);
+  --edge: light-dark(#7d889e, #6c7890);
+  --accent: light-dark(#2342b0, #a3b8ff);
+  --accent-hover: light-dark(#1a3390, #bccbff);
+  --on: light-dark(#fff, #10183a);
+  --tint: light-dark(#e6ebfb, #26304a);
+  --bad: light-dark(#b0183c, #ff9db0);
+}
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
-body { font: 16px/1.5 "Segoe UI", "Nirmala UI", system-ui, sans-serif; max-width: 760px; margin: 0 auto; padding: 32px 16px; background: light-dark(#f7f9f8, #141918); color: light-dark(#1b2321, #e5ebe9); }
-h1 { margin: 0 0 4px; font-size: 28px; }
-p { margin: 0 0 20px; }
-section { margin-top: 28px; }
-label { display: block; font-weight: 600; margin-bottom: 6px; }
-.check { font-weight: 400; margin-top: 12px; }
-#drop { border: 2px dashed var(--line); border-radius: 10px; padding: 28px 16px; text-align: center; }
-#drop.over { border-color: var(--accent); }
-input[type=file] { max-width: 100%; font: inherit; }
-textarea { width: 100%; height: 300px; resize: vertical; }
-textarea, select { font: inherit; padding: 10px; border: 1px solid var(--line); border-radius: 8px; background: light-dark(#fff, #1d2422); color: inherit; }
-.row { display: flex; flex-wrap: wrap; gap: 16px; margin: 16px 0; }
-.row > div { flex: 1 1 180px; }
-.row select { width: 100%; }
-button, .button { display: inline-block; font: inherit; font-weight: 600; padding: 10px 20px; border: 0; border-radius: 8px; background: var(--accent); color: var(--on); cursor: pointer; text-decoration: none; }
-button:disabled { opacity: .5; cursor: default; }
-:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
-audio { width: 100%; margin-bottom: 16px; }
-progress { width: 100%; accent-color: var(--accent); }
-#msg.bad { color: var(--bad); }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 "Segoe UI", "Nirmala UI", system-ui, "Noto Sans Devanagari", sans-serif; }
+.wrap { max-width: 1120px; margin: 0 auto; padding: 32px 24px 48px; }
+header { margin-bottom: 24px; }
+h1 { margin: 0; font-size: 30px; line-height: 1.2; font-weight: 700; letter-spacing: -.02em; }
+header p { margin: 6px 0 0; color: var(--soft); }
+main { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 24px; align-items: start; }
+
+/* The text */
+.sheet { background: var(--sheet); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+.sheet:focus-within { border-color: var(--edge); }
+.bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 16px 20px; border-bottom: 1px solid var(--line); }
+.bar > span { color: var(--soft); font-size: 15px; }
+.note { padding: 12px 20px; border-bottom: 1px solid var(--line); font-size: 15px; }
+.note b { font-weight: 600; overflow-wrap: anywhere; }
+textarea { display: block; width: 100%; height: max(320px, calc(100vh - 330px)); padding: 20px; border: 0; outline: 0; resize: none; background: none; color: inherit; font: inherit; font-size: 18px; line-height: 1.75; }
+textarea::placeholder { color: var(--soft); opacity: 1; }
+.foot { display: flex; justify-content: space-between; align-items: center; min-height: 48px; padding: 6px 20px; border-top: 1px solid var(--line); color: var(--soft); font-size: 15px; }
+
+/* Buttons */
+.btn { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 0 18px; border: 1px solid var(--accent); border-radius: 8px; background: none; color: var(--accent); font: inherit; font-weight: 600; text-decoration: none; cursor: pointer; }
+.btn:hover { background: var(--tint); }
+.btn.main { width: 100%; min-height: 52px; background: var(--accent); color: var(--on); font-size: 17px; }
+.btn.main:hover { background: var(--accent-hover); }
+.link { min-height: 32px; padding: 0; border: 0; background: none; color: var(--accent); font: inherit; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+button:disabled, input:disabled + .btn { opacity: .5; cursor: default; }
+:focus-visible, input:focus-visible + label { outline: 3px solid var(--accent); outline-offset: 2px; }
+textarea:focus-visible { outline: 0; }
+.sr { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; }
+
+/* Settings */
+aside { position: sticky; top: 24px; display: grid; gap: 20px; }
+fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
+legend, .label { display: block; padding: 0; margin-bottom: 6px; font-weight: 600; }
+select { width: 100%; min-height: 44px; padding: 0 12px; border: 1px solid var(--edge); border-radius: 8px; background: var(--sheet); color: inherit; font: inherit; }
+.choice { position: relative; display: flex; border: 1px solid var(--edge); border-radius: 8px; background: var(--sheet); }
+.choice label { flex: 1; display: grid; place-items: center; min-height: 42px; border-radius: 7px; cursor: pointer; }
+.choice label:hover { background: var(--tint); }
+.choice input:checked + label { background: var(--accent); color: var(--on); font-weight: 600; }
+
+/* Progress and player */
+.status p { margin: 0 0 6px; }
+.status.bad { color: var(--bad); font-weight: 600; }
+.status.bad p { margin: 0; }
+progress { display: block; width: 100%; height: 8px; accent-color: var(--accent); }
+.player { padding: 16px; background: var(--sheet); border: 1px solid var(--line); border-radius: 12px; }
+.player h2 { margin: 0 0 12px; font-size: 16px; font-weight: 600; overflow-wrap: anywhere; }
+.keys { display: flex; align-items: center; justify-content: center; gap: 12px; }
+.keys .btn { min-width: 60px; padding: 0 10px; }
+#play { width: 60px; height: 60px; padding: 0; border-radius: 50%; background: var(--accent); color: var(--on); }
+#play:hover { background: var(--accent-hover); }
+#play svg { width: 26px; height: 26px; fill: currentColor; }
+#seek { display: block; width: 100%; height: 24px; margin: 12px 0 0; accent-color: var(--accent); cursor: pointer; }
+.time { display: flex; justify-content: space-between; margin-bottom: 14px; color: var(--soft); font-size: 14px; font-variant-numeric: tabular-nums; }
+.player > .btn { width: 100%; }
+
+#over { position: fixed; inset: 12px; z-index: 9; display: grid; place-items: center; border: 3px dashed var(--accent); border-radius: 16px; background: var(--tint); color: var(--accent); font-size: 24px; font-weight: 600; pointer-events: none; }
+
+@media (max-width: 860px) {
+  .wrap { padding: 24px 16px 40px; }
+  main { grid-template-columns: minmax(0, 1fr); }
+  aside { position: static; }
+  textarea { height: 42vh; min-height: 260px; padding: 16px; }
+  .bar, .note, .foot { padding-left: 16px; padding-right: 16px; }
+}
 </style>
 </head>
 <body>
-<h1>PDF to Audio</h1>
-<p>Add a PDF, pictures or your own text, then listen or download it as an MP3.</p>
+<div class="wrap">
+<header>
+  <h1>PDF to Audio</h1>
+  <p>Turn a PDF, a photo of a page or your own text into an MP3.</p>
+</header>
+<main>
+  <section class="sheet" aria-label="Text to read">
+    <div class="bar">
+      <input class="sr" type="file" id="pdf" accept=".pdf,.jpg,.jpeg,.png" multiple>
+      <label class="btn" for="pdf">Choose files</label>
+      <span>PDF, JPG or PNG. You can also drop them here.</span>
+    </div>
+    <div class="note status" id="fileStatus" role="status" hidden><p></p><progress></progress></div>
+    <div class="note" id="info" hidden><b id="fname"></b> <span id="details"></span>
+      <button class="link" id="ocr" type="button">Text looks wrong? Read the pages as images</button></div>
+    <textarea id="text" aria-label="Text to read" placeholder="Paste or type your text here"></textarea>
+    <div class="foot"><span id="count">0 words</span><button class="link" id="clear" type="button" hidden>Clear text</button></div>
+  </section>
 
-<div id="drop">
-  <label for="pdf">Choose a PDF or images (JPG, PNG), or drop them here</label>
-  <input type="file" id="pdf" accept=".pdf,.jpg,.jpeg,.png" multiple>
-  <label class="check"><input type="checkbox" id="ocr"> Read PDF pages as images (use if the text looks wrong)</label>
-</div>
-
-<section>
-  <label for="text">Text to read</label>
-  <p id="info" hidden></p>
-  <textarea id="text" placeholder="Paste or type your text here, or choose a file above."></textarea>
-  <div class="row">
-    <div><label for="language">Language</label>
+  <aside aria-label="Audio">
+    <div><label class="label" for="language">Language</label>
       <select id="language">
-        <option value="auto">Automatic</option><option value="ne">Nepali</option><option value="en">English</option>
+        <option value="auto">Detect automatically</option><option value="ne">Nepali</option><option value="en">English</option>
         <option value="hi">Hindi</option><option value="bn">Bengali</option><option value="es">Spanish</option>
         <option value="fr">French</option><option value="de">German</option><option value="pt">Portuguese</option>
         <option value="ar">Arabic</option><option value="zh">Chinese</option><option value="ja">Japanese</option>
       </select></div>
-    <div><label for="gender">Voice</label>
-      <select id="gender"><option value="Female">Female</option><option value="Male">Male</option></select></div>
-    <div><label for="speed">Speed</label>
-      <select id="speed"><option value="-20">Slow</option><option value="0" selected>Normal</option><option value="20">Fast</option><option value="50">Very fast</option></select></div>
-  </div>
-  <button id="go">Create audio</button>
-</section>
-
-<section id="busy" aria-live="polite" hidden><p id="msg"></p><progress id="bar"></progress></section>
-<section id="result" hidden><audio id="player" controls></audio><a class="button" id="dl">Download MP3</a></section>
+    <fieldset><legend>Voice</legend><div class="choice">
+      <input class="sr" type="radio" name="gender" id="g1" value="Female" checked><label for="g1">Female</label>
+      <input class="sr" type="radio" name="gender" id="g2" value="Male"><label for="g2">Male</label>
+    </div></fieldset>
+    <fieldset><legend>Speed</legend><div class="choice">
+      <input class="sr" type="radio" name="speed" id="s1" value="-20"><label for="s1">Slow</label>
+      <input class="sr" type="radio" name="speed" id="s2" value="0" checked><label for="s2">Normal</label>
+      <input class="sr" type="radio" name="speed" id="s3" value="25"><label for="s3">Fast</label>
+    </div></fieldset>
+    <button class="btn main" id="go" type="button">Create audio</button>
+    <div class="status" id="audioStatus" role="status" hidden><p></p><progress></progress></div>
+    <section class="player" id="result" aria-label="Your audio" hidden>
+      <h2 id="title"></h2>
+      <div class="keys">
+        <button class="btn" id="back" type="button" aria-label="Back 10 seconds">−10 s</button>
+        <button class="btn" id="play" type="button" aria-label="Play"><svg viewBox="0 0 24 24" aria-hidden="true"><path id="icon" d="M7 4l14 8-14 8z"/></svg></button>
+        <button class="btn" id="fwd" type="button" aria-label="Forward 10 seconds">+10 s</button>
+      </div>
+      <input type="range" id="seek" min="0" max="1" step="0.1" value="0" aria-label="Position">
+      <div class="time"><span id="now">0:00</span><span id="end">0:00</span></div>
+      <a class="btn" id="dl">Download MP3</a>
+      <audio id="player" preload="metadata"></audio>
+    </section>
+  </aside>
+</main>
+</div>
+<div id="over" hidden>Drop to read these files</div>
 
 <script>
 const $ = id => document.getElementById(id);
+const picked = n => document.querySelector(`input[name=${n}]:checked`).value;
 const names = new Intl.DisplayNames(['en'], {type: 'language'});
-let name = 'audio', files = [];
+const player = $('player');
+let name = 'audio', files = [], busy = false;
 
-function show(msg, bad) {
-  $('busy').hidden = !msg; $('msg').textContent = msg || '';
-  $('msg').className = bad ? 'bad' : ''; $('bar').hidden = !!bad;
+function show(box, msg, bad) {
+  box.hidden = !msg;
+  box.classList.toggle('bad', !!bad);
+  box.querySelector('p').textContent = msg || '';
+  box.querySelector('progress').hidden = !!bad;
 }
-async function run(url, data, label, unit) {
-  $('go').disabled = $('pdf').disabled = $('ocr').disabled = true;
-  $('bar').removeAttribute('value'); show(label);
+function lock(on) {
+  busy = on;
+  for (const id of ['go', 'pdf', 'ocr', 'clear']) $(id).disabled = on;
+}
+async function run(url, data, box, label, unit) {
+  const bar = box.querySelector('progress');
+  lock(true); bar.removeAttribute('value'); show(box, label);
   try {
     const r = await fetch(url, {method: 'POST', body: data});
     const j = await r.json().catch(() => ({error: 'The files could not be sent. They may be too large.'}));
@@ -85,53 +174,96 @@ async function run(url, data, label, unit) {
       if (!s.ok) throw Error('The app was restarted. Please try again.');
       const job = await s.json();
       if (job.state === 'error') throw Error(job.error);
-      if (job.state === 'done') { show(''); return {...job, id: j.id}; }
-      if (job.total) { $('bar').max = job.total; $('bar').value = job.done; show(`${label} ${unit} ${job.done} of ${job.total}`); }
+      if (job.state === 'done') { show(box, ''); return {...job, id: j.id}; }
+      if (job.total) { bar.max = job.total; bar.value = job.done; show(box, `${label} ${unit} ${job.done} of ${job.total}`); }
     }
   } catch (e) {
-    show(e instanceof TypeError ? 'The app is not running. Open start.bat and try again.' : e.message, true);
-  } finally { $('go').disabled = $('pdf').disabled = $('ocr').disabled = false; }
+    show(box, e instanceof TypeError ? 'The app cannot be reached. Check that it is running, then try again.' : e.message, true);
+  } finally { lock(false); }
 }
-async function load() {
-  if (!files.length) return;
-  $('result').hidden = true; $('player').pause();
-  const d = new FormData(); files.forEach(f => d.append('files', f)); d.append('ocr', $('ocr').checked ? '1' : '0');
-  const job = await run('/extract', d, 'Reading…', 'Page');
+
+/* Text */
+function textChanged() {
+  const words = $('text').value.trim().split(/\s+/).filter(Boolean).length;
+  $('count').textContent = `${words.toLocaleString('en')} word${words === 1 ? '' : 's'}`;
+  $('clear').hidden = !$('text').value;
+  if (words) show($('audioStatus'), '');
+  else { name = 'audio'; $('info').hidden = true; }
+}
+$('text').oninput = textChanged;
+$('clear').onclick = () => { $('text').value = ''; textChanged(); $('text').focus(); };
+
+/* Files */
+async function load(asImages) {
+  const d = new FormData();
+  files.forEach(f => d.append('files', f));
+  d.append('ocr', asImages ? '1' : '0');
+  $('info').hidden = true;
+  const job = await run('/extract', d, $('fileStatus'), 'Reading…', 'Page');
   if (!job) return;
-  $('text').value = job.text;
+  $('text').value = job.text; $('text').scrollTop = 0;
   name = files[0].name.replace(/\.[^.]+$/, '');
-  $('info').textContent = `${files.length > 1 ? files.length + ' files' : files[0].name}: ${job.pages} page${job.pages === 1 ? '' : 's'}, language: ${job.languages.map(l => names.of(l)).join(' and ')}` +
-    (job.ocr_pages ? `. ${job.ocr_pages} read from the picture, so check for mistakes.` : '.') + ' You can edit the text before creating audio.';
+  textChanged();
+  $('fname').textContent = files.length > 1 ? `${files.length} files` : files[0].name;
+  $('details').textContent = `${job.pages} page${job.pages === 1 ? '' : 's'}, ${job.languages.map(l => names.of(l)).join(' and ')}.` +
+    (job.ocr_pages ? ' Read from pictures, so check for mistakes.' : '');
+  $('ocr').hidden = job.ocr_pages === job.pages;
   $('info').hidden = false;
 }
 function take(list) {
-  if ($('pdf').disabled || !list.length) return;
+  if (busy || !list.length) return;
   files = [...list].sort((a, b) => a.name.localeCompare(b.name, undefined, {numeric: true}));
-  load();
+  load(false);
 }
-$('pdf').onchange = () => take($('pdf').files);
+$('pdf').onchange = () => { take($('pdf').files); $('pdf').value = ''; };
+$('ocr').onclick = () => load(true);
 // A copied picture (such as a screenshot) can be pasted anywhere on the page.
 document.onpaste = e => {
   if (e.clipboardData.files.length && !e.clipboardData.getData('text')) { e.preventDefault(); take(e.clipboardData.files); }
 };
-// Text cleared to start again: forget the old file's name.
-$('text').oninput = () => { if (!$('text').value.trim()) { name = 'audio'; $('info').hidden = true; } };
-$('ocr').onchange = load;
-$('drop').ondragover = e => { e.preventDefault(); $('drop').classList.add('over'); };
-$('drop').ondragleave = () => $('drop').classList.remove('over');
-$('drop').ondrop = e => {
-  e.preventDefault(); $('drop').classList.remove('over');
-  take(e.dataTransfer.files);
-};
+const hasFiles = e => e.dataTransfer && [...e.dataTransfer.types].includes('Files');
+document.ondragover = e => { if (hasFiles(e)) { e.preventDefault(); $('over').hidden = busy; } };
+document.ondragleave = e => { if (!e.relatedTarget) $('over').hidden = true; };
+document.ondrop = e => { if (hasFiles(e)) { e.preventDefault(); $('over').hidden = true; take(e.dataTransfer.files); } };
+
+/* Audio */
 $('go').onclick = async () => {
-  if (!$('text').value.trim()) { show('Choose a file or paste some text first.', true); $('text').focus(); return; }
-  $('result').hidden = true; $('player').pause();
-  const d = new FormData(); d.append('name', name);
-  for (const k of ['text', 'language', 'gender', 'speed']) d.append(k, $(k).value);
-  const job = await run('/speak', d, 'Creating audio…', 'Part');
+  if (!$('text').value.trim()) { show($('audioStatus'), 'Choose a file or paste some text first.', true); $('text').focus(); return; }
+  player.pause(); $('result').hidden = true;
+  const d = new FormData(), title = name;
+  for (const [k, v] of Object.entries({name, text: $('text').value, language: $('language').value, gender: picked('gender'), speed: picked('speed')})) d.append(k, v);
+  const job = await run('/speak', d, $('audioStatus'), 'Creating audio…', 'Part');
   if (!job) return;
-  $('player').src = '/audio/' + job.id; $('dl').href = '/audio/' + job.id + '?download'; $('result').hidden = false;
+  player.src = '/audio/' + job.id;
+  $('dl').href = '/audio/' + job.id + '?download';
+  $('title').textContent = title + '.mp3';
+  $('result').hidden = false;
+  $('result').scrollIntoView({block: 'nearest'});
+  $('play').focus({preventScroll: true});
 };
+const clock = s => {
+  s = Math.floor(s || 0);
+  const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, x = String(s % 60).padStart(2, '0');
+  return h ? `${h}:${String(m).padStart(2, '0')}:${x}` : `${m}:${x}`;
+};
+player.onloadedmetadata = player.ondurationchange = () => { $('seek').max = player.duration; $('end').textContent = clock(player.duration); };
+player.ontimeupdate = () => {
+  $('seek').value = player.currentTime; $('now').textContent = clock(player.currentTime);
+  $('seek').setAttribute('aria-valuetext', clock(player.currentTime));
+};
+player.onplay = player.onpause = () => {
+  $('icon').setAttribute('d', player.paused ? 'M7 4l14 8-14 8z' : 'M6 4h4v16H6zM14 4h4v16h-4z');
+  $('play').setAttribute('aria-label', player.paused ? 'Play' : 'Pause');
+};
+player.onerror = () => {
+  if ($('result').hidden) return;
+  $('result').hidden = true; show($('audioStatus'), 'This audio is no longer available. Please create it again.', true);
+};
+$('play').onclick = () => player.paused ? player.play() : player.pause();
+$('seek').oninput = () => { player.currentTime = $('seek').value; };
+$('back').onclick = () => { player.currentTime = Math.max(0, player.currentTime - 10); };
+$('fwd').onclick = () => { player.currentTime = Math.min(player.duration, player.currentTime + 10); };
+textChanged();
 </script>
 </body>
 </html>
