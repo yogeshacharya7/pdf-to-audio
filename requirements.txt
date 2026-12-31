@@ -1,0 +1,5 @@
+flask
+pymupdf
+edge-tts
+langdetect
+npttf2utf
