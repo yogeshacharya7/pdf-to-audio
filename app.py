@@ -1,6 +1,7 @@
 import hmac
 import os
 import re
+import tempfile
 import threading
 import time
 import uuid
@@ -18,8 +19,10 @@ HOSTED = bool(os.environ.get("RENDER"))  # Render sets this itself
 PASSWORD = os.environ.get("APP_PASSWORD", "")
 KEEP_SECONDS = 3600
 
+MAX_MB = 100 if HOSTED else 200
+
 app = Flask(__name__)
-app.config["MAX_CONTENT_LENGTH"] = (25 if HOSTED else 200) * 1024 * 1024
+app.config["MAX_CONTENT_LENGTH"] = (MAX_MB + 1) * 1024 * 1024  # a little room for the form itself
 app.config["MAX_FORM_MEMORY_SIZE"] = 50 * 1024 * 1024
 jobs = {}
 ALLOWED = (".pdf", ".jpg", ".jpeg", ".png")
@@ -68,7 +71,17 @@ def start(work):
 
 @app.get("/")
 def index():
-    return render_template("index.html")
+    return render_template("index.html", max_mb=MAX_MB)
+
+
+def store(file):
+    """A server has little memory, so uploads go to disk there and are deleted once read."""
+    if not HOSTED:
+        return file.read()
+    fd, path = tempfile.mkstemp()
+    os.close(fd)
+    file.save(path)
+    return path
 
 
 @app.post("/extract")
@@ -77,12 +90,17 @@ def extract_route():
     if not files or not all(f.filename.lower().endswith(ALLOWED) for f in files):
         return jsonify(error="Please choose PDF, JPG or PNG files."), 400
     force_ocr = request.form.get("ocr") == "1"
-    sources = [(f.read(), f.filename.rsplit(".", 1)[1].lower()) for f in files]
+    sources = [(store(f), f.filename.rsplit(".", 1)[1].lower()) for f in files]
 
     def work(job):
-        with reading:
-            text, pages, ocr = extract.extract(
-                sources, force_ocr, lambda d, t: job.update(done=d, total=t))
+        try:
+            with reading:
+                text, pages, ocr = extract.extract(
+                    sources, force_ocr, lambda d, t: job.update(done=d, total=t))
+        finally:
+            for source, _ in sources:
+                if isinstance(source, str):
+                    os.remove(source)
         if not text.strip():
             raise ValueError("No readable text was found.")
         langs = list(dict.fromkeys(lang for lang, _ in speech.segments(text)))
@@ -91,15 +109,34 @@ def extract_route():
     return start(work)
 
 
+def voice_settings():
+    form = request.form
+    try:
+        speed = max(-50, min(100, int(form.get("speed", 0))))
+    except ValueError:
+        speed = 0
+    return {
+        "language": form.get("language", "auto"),
+        "voice": form.get("voice") if form.get("voice") in speech.VOICES else "Female",
+        "tone": form.get("tone") if form.get("tone") in speech.TONES else "normal",
+        "speed": speed,
+    }
+
+
+@app.post("/sample")
+def sample_route():
+    text = speech.sample_text(request.form.get("text", "")) or "नमस्ते! यो मेरो आवाज हो। Hello, this is my voice."
+    try:
+        return Response(speech.synthesize(text, **voice_settings()), mimetype="audio/mpeg")
+    except Exception as e:
+        app.logger.exception("Sample failed")
+        return jsonify(error=str(e) or type(e).__name__), 502
+
+
 @app.post("/speak")
 def speak_route():
     text = request.form.get("text", "")
-    language = request.form.get("language", "auto")
-    gender = "Male" if request.form.get("gender") == "Male" else "Female"
-    try:
-        speed = max(-50, min(100, int(request.form.get("speed", 0))))
-    except ValueError:
-        speed = 0
+    settings = voice_settings()
     if not text.strip():
         return jsonify(error="There is no text to read."), 400
     # Keep Nepali letters and vowel signs in the file name; drop only what Windows forbids.
@@ -107,8 +144,9 @@ def speak_route():
 
     def work(job):
         file = f"{name}-{uuid.uuid4().hex[:6]}.mp3"
-        speech.synthesize(text, os.path.join(OUTPUT, file), language, gender, speed,
-                          lambda d, t: job.update(done=d, total=t))
+        audio = speech.synthesize(text, **settings, progress=lambda d, t: job.update(done=d, total=t))
+        with open(os.path.join(OUTPUT, file), "wb") as f:
+            f.write(audio)
         job.update(file=file, download=f"{name}.mp3")
 
     return start(work)

@@ -21,6 +21,17 @@ PREFERRED = {
     ("zh", "Female"): "zh-CN-XiaoxiaoNeural",
     ("zh", "Male"): "zh-CN-YunxiNeural",
 }
+# "Female" and "Male" use a native speaker of each language. The others are one fixed voice.
+EVERY_LANGUAGE = {
+    "Ava": "en-US-AvaMultilingualNeural",
+    "Emma": "en-US-EmmaMultilingualNeural",
+    "Andrew": "en-US-AndrewMultilingualNeural",
+    "Brian": "en-US-BrianMultilingualNeural",
+    "William": "en-AU-WilliamMultilingualNeural",
+}
+HINDI_SPEAKERS = {"Swara": "hi-IN-SwaraNeural", "Madhur": "hi-IN-MadhurNeural"}
+VOICES = ("Female", "Male", *EVERY_LANGUAGE, *HINDI_SPEAKERS)
+TONES = {"deep": "-20Hz", "normal": "+0Hz", "bright": "+25Hz"}
 CHUNK = 1500
 PARALLEL = 4
 _voices = None
@@ -97,8 +108,13 @@ def split_text(text, limit=CHUNK):
     return [c for c in chunks if re.search(r"\w", c)]
 
 
-async def _voice_for(lang, gender):
+async def _voice_for(lang, choice):
     global _voices
+    if choice in EVERY_LANGUAGE:
+        return EVERY_LANGUAGE[choice]
+    if choice in HINDI_SPEAKERS and lang in ("ne", "hi", "mr", "en"):
+        return HINDI_SPEAKERS[choice]
+    gender = "Male" if choice in ("Male", "Madhur") else "Female"
     if (lang, gender) in PREFERRED:
         return PREFERRED[lang, gender]
     if _voices is None:
@@ -109,11 +125,11 @@ async def _voice_for(lang, gender):
     return next((v for v in match if v["Gender"] == gender), match[0])["ShortName"]
 
 
-async def _speak(text, voice, rate):
+async def _speak(text, voice, rate, pitch):
     for attempt in range(4):
         try:
             audio = bytearray()
-            async for part in edge_tts.Communicate(text, voice, rate=rate).stream():
+            async for part in edge_tts.Communicate(text, voice, rate=rate, pitch=pitch).stream():
                 if part["type"] == "audio":
                     audio += part["data"]
             if audio:
@@ -125,10 +141,10 @@ async def _speak(text, voice, rate):
             await asyncio.sleep(2 ** attempt)
 
 
-async def _synthesize(text, out_path, language, gender, rate, progress):
+async def _synthesize(text, language, choice, rate, pitch, progress):
     jobs = []
     for lang, seg in segments(text, language):
-        voice = await _voice_for(lang, gender)
+        voice = await _voice_for(lang, choice)
         jobs += [(chunk, voice) for chunk in split_text(seg)]
     if not jobs:
         raise ValueError("There is no text to read.")
@@ -137,7 +153,7 @@ async def _synthesize(text, out_path, language, gender, rate, progress):
     async def run(chunk, voice):
         nonlocal done
         async with gate:
-            audio = await _speak(chunk, voice, rate)
+            audio = await _speak(chunk, voice, rate, pitch)
         done += 1
         progress(done, len(jobs))
         return audio
@@ -150,9 +166,15 @@ async def _synthesize(text, out_path, language, gender, rate, progress):
             t.cancel()
         raise
     # Every part is the same constant-bitrate MP3 format, so they can simply be joined.
-    with open(out_path, "wb") as f:
-        f.writelines(parts)
+    return b"".join(parts)
 
 
-def synthesize(text, out_path, language="auto", gender="Female", speed=0, progress=lambda d, t: None):
-    asyncio.run(_synthesize(text, out_path, language, gender, f"{speed:+d}%", progress))
+def synthesize(text, language="auto", voice="Female", tone="normal", speed=0, progress=lambda d, t: None):
+    """Return the finished MP3 as bytes."""
+    return asyncio.run(_synthesize(text, language, voice, f"{speed:+d}%", TONES[tone], progress))
+
+
+def sample_text(text, limit=160):
+    """The first sentence or two, for trying out a voice."""
+    chunks = split_text(text[:2000], limit)
+    return chunks[0] if chunks else ""

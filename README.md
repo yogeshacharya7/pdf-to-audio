@@ -9,6 +9,7 @@ Turns a PDF, pictures (JPG, PNG) or pasted text into an MP3 you can play or down
 - Scanned pages are read with OCR (English and Nepali).
 - Old Nepali fonts (Preeti, Kantipur, Sagarmatha, PCS Nepali, Himali) are converted to Unicode.
 - If the text looks wrong, tick **Read PDF pages as images**.
+- Choose from native and multilingual voices (9 can read Nepali) and three tones. **Hear a sample** plays the first lines.
 - Speech uses Microsoft Edge's online voices: it needs internet, and the text is sent to Microsoft.
 
 ## Render
@@ -17,4 +18,4 @@ Turns a PDF, pictures (JPG, PNG) or pasted text into an MP3 you can play or down
 - Start command: `gunicorn app:app --workers 1 --threads 8 --timeout 300 --bind 0.0.0.0:$PORT`
   (keep one worker: jobs are held in memory)
 - Environment variable: `APP_PASSWORD`. The app stays locked until it is set.
-- Uploads are limited to 25 MB and audio is deleted after an hour.
+- Uploads are limited to 100 MB and audio is deleted after an hour.

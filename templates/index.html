@@ -99,7 +99,7 @@ progress { display: block; width: 100%; height: 8px; accent-color: var(--accent)
     <div class="bar">
       <input class="sr" type="file" id="pdf" accept=".pdf,.jpg,.jpeg,.png" multiple>
       <label class="btn" for="pdf">Choose files</label>
-      <span>PDF, JPG or PNG. You can also drop them here.</span>
+      <span>PDF, JPG or PNG. Up to {{ max_mb }} MB. You can also drop them here.</span>
     </div>
     <div class="note status" id="fileStatus" role="status" hidden><p></p><progress></progress></div>
     <div class="note" id="info" hidden><b id="fname"></b> <span id="details"></span>
@@ -116,15 +116,30 @@ progress { display: block; width: 100%; height: 8px; accent-color: var(--accent)
         <option value="fr">French</option><option value="de">German</option><option value="pt">Portuguese</option>
         <option value="ar">Arabic</option><option value="zh">Chinese</option><option value="ja">Japanese</option>
       </select></div>
-    <fieldset><legend>Voice</legend><div class="choice">
-      <input class="sr" type="radio" name="gender" id="g1" value="Female" checked><label for="g1">Female</label>
-      <input class="sr" type="radio" name="gender" id="g2" value="Male"><label for="g2">Male</label>
+    <div><label class="label" for="voice">Voice</label>
+      <select id="voice">
+        <optgroup label="Native speaker of the language">
+          <option value="Female">Woman (Nepali: Hemkala)</option><option value="Male">Man (Nepali: Sagar)</option>
+        </optgroup>
+        <optgroup label="Reads Nepali, English and more">
+          <option value="Ava">Ava, woman</option><option value="Emma">Emma, woman</option>
+          <option value="Andrew">Andrew, man</option><option value="Brian">Brian, man</option><option value="William">William, man</option>
+        </optgroup>
+        <optgroup label="Hindi speaker, also reads Nepali">
+          <option value="Swara">Swara, woman</option><option value="Madhur">Madhur, man</option>
+        </optgroup>
+      </select></div>
+    <fieldset><legend>Tone</legend><div class="choice">
+      <input class="sr" type="radio" name="tone" id="t1" value="deep"><label for="t1">Deep</label>
+      <input class="sr" type="radio" name="tone" id="t2" value="normal" checked><label for="t2">Normal</label>
+      <input class="sr" type="radio" name="tone" id="t3" value="bright"><label for="t3">Bright</label>
     </div></fieldset>
     <fieldset><legend>Speed</legend><div class="choice">
       <input class="sr" type="radio" name="speed" id="s1" value="-20"><label for="s1">Slow</label>
       <input class="sr" type="radio" name="speed" id="s2" value="0" checked><label for="s2">Normal</label>
       <input class="sr" type="radio" name="speed" id="s3" value="25"><label for="s3">Fast</label>
     </div></fieldset>
+    <button class="btn" id="sample" type="button">Hear a sample</button>
     <button class="btn main" id="go" type="button">Create audio</button>
     <div class="status" id="audioStatus" role="status" hidden><p></p><progress></progress></div>
     <section class="player" id="result" aria-label="Your audio" hidden>
@@ -149,6 +164,7 @@ const $ = id => document.getElementById(id);
 const picked = n => document.querySelector(`input[name=${n}]:checked`).value;
 const names = new Intl.DisplayNames(['en'], {type: 'language'});
 const player = $('player');
+const MAX_MB = {{ max_mb }};
 let name = 'audio', files = [], busy = false;
 
 function show(box, msg, bad) {
@@ -159,15 +175,35 @@ function show(box, msg, bad) {
 }
 function lock(on) {
   busy = on;
-  for (const id of ['go', 'pdf', 'ocr', 'clear']) $(id).disabled = on;
+  for (const id of ['go', 'sample', 'pdf', 'ocr', 'clear']) $(id).disabled = on;
+}
+// fetch cannot report upload progress, which matters for big files.
+function send(url, data, onProgress) {
+  return new Promise((ok, fail) => {
+    const x = new XMLHttpRequest();
+    x.open('POST', url);
+    x.upload.onprogress = e => { if (e.lengthComputable) onProgress(e.loaded, e.total); };
+    x.onerror = () => fail(new TypeError());
+    x.onload = () => {
+      let j = {};
+      try { j = JSON.parse(x.responseText); } catch {}
+      if (x.status === 200) ok(j);
+      else fail(Error(j.error || (x.status === 413 ? 'These files are larger than ' + MAX_MB + ' MB.' : 'The files could not be sent. Please try again.')));
+    };
+    x.send(data);
+  });
 }
 async function run(url, data, box, label, unit) {
   const bar = box.querySelector('progress');
   lock(true); bar.removeAttribute('value'); show(box, label);
   try {
-    const r = await fetch(url, {method: 'POST', body: data});
-    const j = await r.json().catch(() => ({error: 'The files could not be sent. They may be too large.'}));
-    if (!r.ok) throw Error(j.error);
+    const j = await send(url, data, (sent, total) => {
+      if (total < 1e6) return;
+      bar.max = total; bar.value = sent;
+      show(box, sent < total ? `Uploading… ${Math.floor(sent / total * 100)}%` : label);
+      if (sent === total) bar.removeAttribute('value');
+    });
+    bar.removeAttribute('value'); show(box, label);
     for (;;) {
       await new Promise(ok => setTimeout(ok, 700));
       const s = await fetch('/status/' + j.id);
@@ -212,6 +248,8 @@ async function load(asImages) {
 }
 function take(list) {
   if (busy || !list.length) return;
+  const mb = [...list].reduce((n, f) => n + f.size, 0) / 1048576;
+  if (mb > MAX_MB) { show($('fileStatus'), `This is ${Math.ceil(mb)} MB, and the limit is ${MAX_MB} MB.`, true); return; }
   files = [...list].sort((a, b) => a.name.localeCompare(b.name, undefined, {numeric: true}));
   load(false);
 }
@@ -227,11 +265,35 @@ document.ondragleave = e => { if (!e.relatedTarget) $('over').hidden = true; };
 document.ondrop = e => { if (hasFiles(e)) { e.preventDefault(); $('over').hidden = true; take(e.dataTransfer.files); } };
 
 /* Audio */
+const settings = () => {
+  const d = new FormData();
+  for (const [k, v] of Object.entries({language: $('language').value, voice: $('voice').value, tone: picked('tone'), speed: picked('speed')})) d.append(k, v);
+  return d;
+};
+const sample = new Audio();
+sample.onplay = () => { $('sample').textContent = 'Stop sample'; };
+sample.onpause = () => { $('sample').textContent = 'Hear a sample'; };
+$('sample').onclick = async () => {
+  if (!sample.paused) { sample.pause(); return; }
+  player.pause(); lock(true); $('sample').textContent = 'Loading sample…'; show($('audioStatus'), '');
+  try {
+    const d = settings(); d.append('text', $('text').value.trim().slice(0, 2000));
+    const r = await fetch('/sample', {method: 'POST', body: d});
+    if (!r.ok) throw Error((await r.json().catch(() => ({}))).error || 'The sample could not be made. Please try again.');
+    URL.revokeObjectURL(sample.src);
+    sample.src = URL.createObjectURL(await r.blob());
+    await sample.play();
+  } catch (e) {
+    $('sample').textContent = 'Hear a sample';
+    show($('audioStatus'), e instanceof TypeError ? 'The app cannot be reached. Check that it is running, then try again.' : e.message, true);
+  } finally { lock(false); }
+};
+for (const el of document.querySelectorAll('aside select, aside input[type=radio]')) el.addEventListener('change', () => sample.pause());
 $('go').onclick = async () => {
   if (!$('text').value.trim()) { show($('audioStatus'), 'Choose a file or paste some text first.', true); $('text').focus(); return; }
-  player.pause(); $('result').hidden = true;
-  const d = new FormData(), title = name;
-  for (const [k, v] of Object.entries({name, text: $('text').value, language: $('language').value, gender: picked('gender'), speed: picked('speed')})) d.append(k, v);
+  player.pause(); sample.pause(); $('result').hidden = true;
+  const d = settings(), title = name;
+  for (const [k, v] of Object.entries({name, text: $('text').value})) d.append(k, v);
   const job = await run('/speak', d, $('audioStatus'), 'Creating audio…', 'Part');
   if (!job) return;
   player.src = '/audio/' + job.id;
@@ -259,7 +321,7 @@ player.onerror = () => {
   if ($('result').hidden) return;
   $('result').hidden = true; show($('audioStatus'), 'This audio is no longer available. Please create it again.', true);
 };
-$('play').onclick = () => player.paused ? player.play() : player.pause();
+$('play').onclick = () => { sample.pause(); player.paused ? player.play() : player.pause(); };
 $('seek').oninput = () => { player.currentTime = $('seek').value; };
 $('back').onclick = () => { player.currentTime = Math.max(0, player.currentTime - 10); };
 $('fwd').onclick = () => { player.currentTime = Math.min(player.duration, player.currentTime + 10); };

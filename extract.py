@@ -84,9 +84,12 @@ def _is_page_number(text):
     return bool(re.fullmatch(r"(page|पृष्ठ)?\s*[-–]?\s*\d{1,4}\s*[-–]?(\s*(of|/)\s*\d{1,4})?", text, re.I))
 
 
-def _open(data, filetype):
+def _open(source, filetype):
     try:
-        doc = pymupdf.open(stream=data, filetype=filetype)
+        if isinstance(source, str):
+            doc = pymupdf.open(source, filetype=filetype)
+        else:
+            doc = pymupdf.open(stream=source, filetype=filetype)
         if not doc.is_pdf:
             doc[0]  # a damaged image only fails when its page is loaded
     except Exception:
@@ -106,11 +109,11 @@ def _ocr_dpi(page, is_pdf):
 
 
 def extract(files, force_ocr=False, progress=lambda done, total: None):
-    """Read [(bytes, "pdf"/"jpg"/"png")] in order. Return (text, number of pages, number of pages read by OCR)."""
+    """Read [(path or bytes, "pdf"/"jpg"/"png")] in order. Return (text, number of pages, number of pages read by OCR)."""
     docs = []
     try:
-        for data, filetype in files:
-            docs.append(_open(data, filetype))
+        for source, filetype in files:
+            docs.append(_open(source, filetype))
         total = sum(len(d) for d in docs)
         pages, ocr_pages = [], 0
         for i, page in enumerate(p for d in docs for p in d):
@@ -125,6 +128,7 @@ def extract(files, force_ocr=False, progress=lambda done, total: None):
                     blocks = ocr_blocks
                     ocr_pages += 1
             pages.append([_join(b) for b in blocks])
+            pymupdf.TOOLS.store_shrink(100)  # drop cached page images so big files fit in memory
             progress(i + 1, total)
     finally:
         for d in docs:
