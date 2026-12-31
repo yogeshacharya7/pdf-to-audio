@@ -80,6 +80,36 @@ def _join(lines):
     return re.sub(r"\s+", " ", out).strip()
 
 
+MARK = re.compile(r"^=== Page (\d+) ===[ \t]*$", re.M)
+
+
+def _continues(before, after):
+    """A sentence running over a page or block break."""
+    return bool(after[:1].islower() and re.search(r"[a-z,;-]$", before))
+
+
+def split_pages(text):
+    """[(page number or None, text)] for text with '=== Page 2 ===' lines in it."""
+    bits = MARK.split(text)
+    pages = [(None, bits[0].strip())] + [(int(n), t.strip()) for n, t in zip(bits[1::2], bits[2::2])]
+    return [(n, t) for n, t in pages if re.search(r"\w", t)]
+
+
+def without_marks(text):
+    """The text as one piece, rejoining sentences that were cut by a page break."""
+    if not MARK.search(text):
+        return text
+    out = ""
+    for _, page in split_pages(text):
+        if not out:
+            out = page
+        elif _continues(out, page):
+            out = out[:-1] + page if re.search(r"[a-z]-$", out) else f"{out} {page}"
+        else:
+            out += "\n\n" + page
+    return out
+
+
 def _is_page_number(text):
     return bool(re.fullmatch(r"(page|पृष्ठ)?\s*[-–]?\s*\d{1,4}\s*[-–]?(\s*(of|/)\s*\d{1,4})?", text, re.I))
 
@@ -108,7 +138,7 @@ def _ocr_dpi(page, is_pdf):
     return max(1, round(72 * min(MAX_PIXELS, max(2000, pixels)) / max(page.rect.width, page.rect.height)))
 
 
-def extract(files, force_ocr=False, progress=lambda done, total: None):
+def extract(files, force_ocr=False, progress=lambda done, total: None, first_page=1):
     """Read [(path or bytes, "pdf"/"jpg"/"png")] in order. Return (text, number of pages, number of pages read by OCR)."""
     docs = []
     try:
@@ -141,15 +171,18 @@ def extract(files, force_ocr=False, progress=lambda done, total: None):
         edges.update({norm(b) for b in p[:1] + p[-1:] if len(b) < 120})
     repeated = {t for t, n in edges.items() if len(pages) >= 4 and n > len(pages) / 2}
 
-    paragraphs = []
-    for p in pages:
+    out = []
+    for number, p in enumerate(pages, first_page):
+        paragraphs = []
         for i, block in enumerate(p):
             edge = i in (0, len(p) - 1)
             if edge and (_is_page_number(block) or norm(block) in repeated):
                 continue
-            # A sentence running over a page or block break continues the last paragraph.
-            if paragraphs and block[0].islower() and re.search(r"[a-z,;-]$", paragraphs[-1]):
+            if paragraphs and _continues(paragraphs[-1], block):
                 paragraphs[-1] = _join([paragraphs[-1], block])
             else:
                 paragraphs.append(block)
-    return "\n\n".join(paragraphs), len(pages), ocr_pages
+        if paragraphs:
+            mark = [f"=== Page {number} ==="] if len(pages) > 1 or first_page > 1 else []
+            out.append("\n\n".join(mark + paragraphs))
+    return "\n\n".join(out), len(pages), ocr_pages

@@ -5,6 +5,7 @@ import tempfile
 import threading
 import time
 import uuid
+import zipfile
 
 from flask import Flask, Response, abort, jsonify, render_template, request, send_file
 
@@ -60,7 +61,7 @@ def start(work):
     def run():
         try:
             work(job)
-            job["state"] = "done"
+            job.update(state="done", started=time.time())
         except Exception as e:
             app.logger.exception("Job failed")
             job.update(state="error", error=str(e) or type(e).__name__)
@@ -90,23 +91,29 @@ def extract_route():
     if not files or not all(f.filename.lower().endswith(ALLOWED) for f in files):
         return jsonify(error="Please choose PDF, JPG or PNG files."), 400
     force_ocr = request.form.get("ocr") == "1"
+    first_page = request.form.get("first_page", 1, int)
     sources = [(store(f), f.filename.rsplit(".", 1)[1].lower()) for f in files]
 
     def work(job):
         try:
             with reading:
                 text, pages, ocr = extract.extract(
-                    sources, force_ocr, lambda d, t: job.update(done=d, total=t))
+                    sources, force_ocr, lambda d, t: job.update(done=d, total=t), first_page)
         finally:
             for source, _ in sources:
                 if isinstance(source, str):
                     os.remove(source)
         if not text.strip():
             raise ValueError("No readable text was found.")
-        langs = list(dict.fromkeys(lang for lang, _ in speech.segments(text)))
+        langs = list(dict.fromkeys(lang for lang, _ in speech.segments(extract.without_marks(text))))
         job.update(text=text, pages=pages, ocr_pages=ocr, languages=langs)
 
     return start(work)
+
+
+def form_text():
+    # Browsers send line breaks as \r\n, which would hide the page markers.
+    return request.form.get("text", "").replace("\r\n", "\n")
 
 
 def voice_settings():
@@ -125,7 +132,7 @@ def voice_settings():
 
 @app.post("/sample")
 def sample_route():
-    text = speech.sample_text(request.form.get("text", "")) or "नमस्ते! यो मेरो आवाज हो। Hello, this is my voice."
+    text = speech.sample_text(extract.without_marks(form_text())) or "नमस्ते! यो मेरो आवाज हो। Hello, this is my voice."
     try:
         return Response(speech.synthesize(text, **voice_settings()), mimetype="audio/mpeg")
     except Exception as e:
@@ -135,19 +142,34 @@ def sample_route():
 
 @app.post("/speak")
 def speak_route():
-    text = request.form.get("text", "")
+    text = form_text()
     settings = voice_settings()
+    separate = request.form.get("separate") == "1"
     if not text.strip():
         return jsonify(error="There is no text to read."), 400
     # Keep Nepali letters and vowel signs in the file name; drop only what Windows forbids.
     name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "", request.form.get("name", "")).strip(" .")[:80] or "audio"
 
     def work(job):
-        file = f"{name}-{uuid.uuid4().hex[:6]}.mp3"
-        audio = speech.synthesize(text, **settings, progress=lambda d, t: job.update(done=d, total=t))
-        with open(os.path.join(OUTPUT, file), "wb") as f:
-            f.write(audio)
-        job.update(file=file, download=f"{name}.mp3")
+        code = uuid.uuid4().hex[:6]
+        job["tracks"] = []
+
+        def add(title, page_text, progress):
+            audio = speech.synthesize(page_text, **settings, progress=progress)
+            file = f"{title}-{code}.mp3"
+            with open(os.path.join(OUTPUT, file), "wb") as f:
+                f.write(audio)
+            # A new list each time, because the page may be reading the old one.
+            job["tracks"] = job["tracks"] + [{"title": f"{title}.mp3", "file": file}]
+
+        pages = extract.split_pages(text)
+        if separate and len(pages) > 1:
+            job["total"] = len(pages)
+            for i, (number, page_text) in enumerate(pages, 1):
+                add(f"{name} - page {number or 1}", page_text, lambda d, t: None)
+                job["done"] = i
+        else:
+            add(name, extract.without_marks(text), lambda d, t: job.update(done=d, total=t))
 
     return start(work)
 
@@ -157,13 +179,30 @@ def status(job_id):
     return jsonify(jobs.get(job_id) or abort(404))
 
 
-@app.get("/audio/<job_id>")
-def audio(job_id):
-    job = jobs.get(job_id)
-    if not job or "file" not in job:
+def tracks_of(job_id):
+    tracks = jobs.get(job_id, {}).get("tracks") or abort(404)
+    return [t for t in tracks if os.path.exists(os.path.join(OUTPUT, t["file"]))]
+
+
+@app.get("/audio/<job_id>/<int:number>")
+def audio(job_id, number):
+    tracks = tracks_of(job_id)
+    if number >= len(tracks):
         abort(404)
-    return send_file(os.path.join(OUTPUT, job["file"]), mimetype="audio/mpeg",
-                     as_attachment="download" in request.args, download_name=job["download"])
+    track = tracks[number]
+    return send_file(os.path.join(OUTPUT, track["file"]), mimetype="audio/mpeg",
+                     as_attachment="download" in request.args, download_name=track["title"])
+
+
+@app.get("/zip/<job_id>")
+def zip_all(job_id):
+    # MP3s are already compressed, so just pack them. On disk, to spare a small server's memory.
+    packed = tempfile.TemporaryFile()
+    with zipfile.ZipFile(packed, "w") as z:
+        for track in tracks_of(job_id):
+            z.write(os.path.join(OUTPUT, track["file"]), track["title"])
+    packed.seek(0)
+    return send_file(packed, mimetype="application/zip", as_attachment=True, download_name="audio.zip")
 
 
 if __name__ == "__main__":

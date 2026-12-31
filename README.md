@@ -9,6 +9,8 @@ Turns a PDF, pictures (JPG, PNG) or pasted text into an MP3 you can play or down
 - Scanned pages are read with OCR (English and Nepali).
 - Old Nepali fonts (Preeti, Kantipur, Sagarmatha, PCS Nepali, Himali) are converted to Unicode.
 - If the text looks wrong, tick **Read PDF pages as images**.
+- Upload pages together or one at a time; each new file is added after the last. `=== Page 2 ===` lines mark the pages and are not read aloud.
+- Several pages can become one MP3 each (played one after another) or a single MP3.
 - Choose from native and multilingual voices (9 can read Nepali) and three tones. **Hear a sample** plays the first lines.
 - Speech uses Microsoft Edge's online voices: it needs internet, and the text is sent to Microsoft.
 

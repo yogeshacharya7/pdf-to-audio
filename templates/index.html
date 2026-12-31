@@ -77,6 +77,13 @@ progress { display: block; width: 100%; height: 8px; accent-color: var(--accent)
 .time { display: flex; justify-content: space-between; margin-bottom: 14px; color: var(--soft); font-size: 14px; font-variant-numeric: tabular-nums; }
 .player > .btn { width: 100%; }
 
+#list { max-height: 264px; margin: 14px 0; padding: 0; overflow-y: auto; list-style: none; border: 1px solid var(--line); border-radius: 8px; }
+#list li + li { border-top: 1px solid var(--line); }
+#list button { display: block; width: 100%; min-height: 44px; padding: 8px 12px; border: 0; background: none; color: inherit; font: inherit; text-align: left; overflow-wrap: anywhere; cursor: pointer; }
+#list button:hover { background: var(--tint); }
+#list button:focus-visible { outline-offset: -3px; }
+#list [aria-current] { background: var(--tint); color: var(--accent); font-weight: 600; }
+
 #over { position: fixed; inset: 12px; z-index: 9; display: grid; place-items: center; border: 3px dashed var(--accent); border-radius: 16px; background: var(--tint); color: var(--accent); font-size: 24px; font-weight: 600; pointer-events: none; }
 
 @media (max-width: 860px) {
@@ -98,7 +105,7 @@ progress { display: block; width: 100%; height: 8px; accent-color: var(--accent)
   <section class="sheet" aria-label="Text to read">
     <div class="bar">
       <input class="sr" type="file" id="pdf" accept=".pdf,.jpg,.jpeg,.png" multiple>
-      <label class="btn" for="pdf">Choose files</label>
+      <label class="btn" for="pdf" id="pick">Choose files</label>
       <span>PDF, JPG or PNG. Up to {{ max_mb }} MB. You can also drop them here.</span>
     </div>
     <div class="note status" id="fileStatus" role="status" hidden><p></p><progress></progress></div>
@@ -139,6 +146,10 @@ progress { display: block; width: 100%; height: 8px; accent-color: var(--accent)
       <input class="sr" type="radio" name="speed" id="s2" value="0" checked><label for="s2">Normal</label>
       <input class="sr" type="radio" name="speed" id="s3" value="25"><label for="s3">Fast</label>
     </div></fieldset>
+    <fieldset id="split" hidden><legend>MP3 files</legend><div class="choice">
+      <input class="sr" type="radio" name="separate" id="m1" value="1" checked><label for="m1">One per page</label>
+      <input class="sr" type="radio" name="separate" id="m2" value="0"><label for="m2">One for all</label>
+    </div></fieldset>
     <button class="btn" id="sample" type="button">Hear a sample</button>
     <button class="btn main" id="go" type="button">Create audio</button>
     <div class="status" id="audioStatus" role="status" hidden><p></p><progress></progress></div>
@@ -152,6 +163,8 @@ progress { display: block; width: 100%; height: 8px; accent-color: var(--accent)
       <input type="range" id="seek" min="0" max="1" step="0.1" value="0" aria-label="Position">
       <div class="time"><span id="now">0:00</span><span id="end">0:00</span></div>
       <a class="btn" id="dl">Download MP3</a>
+      <ol id="list" aria-label="Pages" hidden></ol>
+      <a class="btn" id="zip" hidden>Download all (ZIP)</a>
       <audio id="player" preload="metadata"></audio>
     </section>
   </aside>
@@ -165,7 +178,7 @@ const picked = n => document.querySelector(`input[name=${n}]:checked`).value;
 const names = new Intl.DisplayNames(['en'], {type: 'language'});
 const player = $('player');
 const MAX_MB = {{ max_mb }};
-let name = 'audio', files = [], busy = false;
+let name = 'audio', files = [], before = '', busy = false;
 
 function show(box, msg, bad) {
   box.hidden = !msg;
@@ -193,7 +206,7 @@ function send(url, data, onProgress) {
     x.send(data);
   });
 }
-async function run(url, data, box, label, unit) {
+async function run(url, data, box, label, unit, onUpdate = () => {}) {
   const bar = box.querySelector('progress');
   lock(true); bar.removeAttribute('value'); show(box, label);
   try {
@@ -208,9 +221,10 @@ async function run(url, data, box, label, unit) {
       await new Promise(ok => setTimeout(ok, 700));
       const s = await fetch('/status/' + j.id);
       if (!s.ok) throw Error('The app was restarted. Please try again.');
-      const job = await s.json();
+      const job = {...await s.json(), id: j.id};
+      onUpdate(job);
       if (job.state === 'error') throw Error(job.error);
-      if (job.state === 'done') { show(box, ''); return {...job, id: j.id}; }
+      if (job.state === 'done') { show(box, ''); return job; }
       if (job.total) { bar.max = job.total; bar.value = job.done; show(box, `${label} ${unit} ${job.done} of ${job.total}`); }
     }
   } catch (e) {
@@ -219,8 +233,13 @@ async function run(url, data, box, label, unit) {
 }
 
 /* Text */
+const MARK = /^=== Page (\d+) ===[ \t]*$/gm;  // a line that starts a new page; never read aloud
+const pageNumbers = () => [...$('text').value.matchAll(MARK)].map(m => +m[1]);
 function textChanged() {
-  const words = $('text').value.trim().split(/\s+/).filter(Boolean).length;
+  const marks = pageNumbers().length;
+  $('split').hidden = marks < 2;
+  $('pick').textContent = $('text').value.trim() ? 'Add more pages' : 'Choose files';
+  const words = $('text').value.replace(MARK, '').trim().split(/\s+/).filter(Boolean).length;
   $('count').textContent = `${words.toLocaleString('en')} word${words === 1 ? '' : 's'}`;
   $('clear').hidden = !$('text').value;
   if (words) show($('audioStatus'), '');
@@ -231,17 +250,29 @@ $('clear').onclick = () => { $('text').value = ''; textChanged(); $('text').focu
 
 /* Files */
 async function load(asImages) {
+  // New files are added after the text that is already there.
+  if (!asImages) before = $('text').value.trim();
+  const keep = before, numbers = [...keep.matchAll(MARK)].map(m => +m[1]);
+  const first = keep ? Math.max(1, ...numbers) + 1 : 1;
   const d = new FormData();
+  d.append('first_page', first);
   files.forEach(f => d.append('files', f));
   d.append('ocr', asImages ? '1' : '0');
   $('info').hidden = true;
   const job = await run('/extract', d, $('fileStatus'), 'Reading…', 'Page');
   if (!job) return;
-  $('text').value = job.text; $('text').scrollTop = 0;
-  name = files[0].name.replace(/\.[^.]+$/, '');
+  if (keep) {
+    const top = (numbers.length ? '' : '=== Page 1 ===\n\n') + keep + '\n\n';
+    $('text').value = top + job.text;
+    $('text').scrollTop = $('text').scrollHeight;
+  } else {
+    $('text').value = job.text; $('text').scrollTop = 0;
+    name = files[0].name.replace(/\.[^.]+$/, '');
+  }
   textChanged();
+  $(pageNumbers().length > 20 ? 'm2' : 'm1').checked = true;
   $('fname').textContent = files.length > 1 ? `${files.length} files` : files[0].name;
-  $('details').textContent = `${job.pages} page${job.pages === 1 ? '' : 's'}, ${job.languages.map(l => names.of(l)).join(' and ')}.` +
+  $('details').textContent = `${job.pages} page${job.pages === 1 ? '' : 's'}, ${job.languages.map(l => names.of(l)).join(' and ')}${keep ? ', added at the end' : ''}.` +
     (job.ocr_pages ? ' Read from pictures, so check for mistakes.' : '');
   $('ocr').hidden = job.ocr_pages === job.pages;
   $('info').hidden = false;
@@ -293,15 +324,40 @@ $('go').onclick = async () => {
   if (!$('text').value.trim()) { show($('audioStatus'), 'Choose a file or paste some text first.', true); $('text').focus(); return; }
   player.pause(); sample.pause(); $('result').hidden = true;
   const d = settings(), title = name;
-  for (const [k, v] of Object.entries({name, text: $('text').value})) d.append(k, v);
-  const job = await run('/speak', d, $('audioStatus'), 'Creating audio…', 'Part');
-  if (!job) return;
-  player.src = '/audio/' + job.id;
-  $('dl').href = '/audio/' + job.id + '?download';
-  $('title').textContent = title + '.mp3';
-  $('result').hidden = false;
-  $('result').scrollIntoView({block: 'nearest'});
-  $('play').focus({preventScroll: true});
+  const separate = !$('split').hidden && picked('separate') === '1';
+  for (const [k, v] of Object.entries({name: title, separate: separate ? 1 : 0, text: $('text').value})) d.append(k, v);
+  tracks = []; $('list').replaceChildren(); $('list').hidden = $('zip').hidden = true;
+  const job = await run('/speak', d, $('audioStatus'), 'Creating audio…', separate ? 'Page' : 'Part', addTracks);
+  if (job && tracks.length > 1) { $('zip').href = '/zip/' + job.id; $('zip').hidden = false; }
+};
+
+/* Pages are listed as soon as each is ready, and play one after another. */
+let tracks = [], current = 0, waiting = false;
+function addTracks(job) {
+  for (const t of (job.tracks || []).slice(tracks.length)) {
+    const n = tracks.length, li = document.createElement('li'), b = document.createElement('button');
+    tracks.push({title: t.title, url: `/audio/${job.id}/${n}`});
+    b.type = 'button'; b.textContent = t.title.replace(/\.mp3$/, '');
+    b.onclick = () => { choose(n); sample.pause(); player.play(); };
+    li.append(b); $('list').append(li);
+    if (n === 0) {
+      $('result').hidden = false; choose(0);
+      $('result').scrollIntoView({block: 'nearest'});
+      $('play').focus({preventScroll: true});
+    }
+  }
+  $('list').hidden = tracks.length < 2;
+  if (waiting && tracks[current + 1]) { choose(current + 1); player.play(); }
+}
+function choose(n) {
+  current = n; waiting = false;
+  player.src = tracks[n].url; $('dl').href = tracks[n].url + '?download'; $('title').textContent = tracks[n].title;
+  $('seek').value = 0; $('now').textContent = '0:00';
+  [...$('list').querySelectorAll('button')].forEach((b, i) => i === n ? b.setAttribute('aria-current', 'true') : b.removeAttribute('aria-current'));
+}
+player.onended = () => {
+  if (tracks[current + 1]) { choose(current + 1); player.play(); }
+  else waiting = busy;  // the next page is still being made
 };
 const clock = s => {
   s = Math.floor(s || 0);
