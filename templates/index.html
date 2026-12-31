@@ -77,7 +77,7 @@ async function run(url, data, label, unit) {
   $('bar').removeAttribute('value'); show(label);
   try {
     const r = await fetch(url, {method: 'POST', body: data});
-    const j = await r.json().catch(() => ({error: 'The files could not be sent. They may be larger than 200 MB.'}));
+    const j = await r.json().catch(() => ({error: 'The files could not be sent. They may be too large.'}));
     if (!r.ok) throw Error(j.error);
     for (;;) {
       await new Promise(ok => setTimeout(ok, 700));

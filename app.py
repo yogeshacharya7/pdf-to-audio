@@ -1,9 +1,11 @@
+import hmac
 import os
 import re
 import threading
+import time
 import uuid
 
-from flask import Flask, abort, jsonify, render_template, request, send_file
+from flask import Flask, Response, abort, jsonify, render_template, request, send_file
 
 import extract
 import speech
@@ -12,17 +14,45 @@ BASE = os.path.dirname(os.path.abspath(__file__))
 OUTPUT = os.path.join(BASE, "output")
 os.makedirs(OUTPUT, exist_ok=True)
 
+HOSTED = bool(os.environ.get("RENDER"))  # Render sets this itself
+PASSWORD = os.environ.get("APP_PASSWORD", "")
+KEEP_SECONDS = 3600
+
 app = Flask(__name__)
-app.config["MAX_CONTENT_LENGTH"] = 200 * 1024 * 1024
+app.config["MAX_CONTENT_LENGTH"] = (25 if HOSTED else 200) * 1024 * 1024
 app.config["MAX_FORM_MEMORY_SIZE"] = 50 * 1024 * 1024
 jobs = {}
 ALLOWED = (".pdf", ".jpg", ".jpeg", ".png")
+reading = threading.Lock()  # the PDF library must not be used by two threads at once
+
+
+@app.before_request
+def require_password():
+    if HOSTED and not PASSWORD:
+        return Response("Set APP_PASSWORD in Render's Environment settings.", 503)
+    if PASSWORD:
+        given = (request.authorization and request.authorization.password) or ""
+        if not hmac.compare_digest(given.encode(), PASSWORD.encode()):
+            return Response("Password required.", 401, {"WWW-Authenticate": 'Basic realm="PDF to Audio"'})
+
+
+def clean_up():
+    """On a server, forget finished jobs and delete their audio after an hour."""
+    old = time.time() - KEEP_SECONDS
+    for job_id, job in list(jobs.items()):
+        if job["state"] != "working" and job["started"] < old:
+            jobs.pop(job_id, None)
+    for entry in list(os.scandir(OUTPUT)):
+        if entry.name.endswith(".mp3") and entry.stat().st_mtime < old:
+            os.remove(entry.path)
 
 
 def start(work):
     """Run work(job) in the background; the page polls /status/<id>."""
+    if HOSTED:
+        clean_up()
     job_id = uuid.uuid4().hex
-    job = jobs[job_id] = {"state": "working", "done": 0, "total": 0}
+    job = jobs[job_id] = {"state": "working", "done": 0, "total": 0, "started": time.time()}
 
     def run():
         try:
@@ -50,8 +80,9 @@ def extract_route():
     sources = [(f.read(), f.filename.rsplit(".", 1)[1].lower()) for f in files]
 
     def work(job):
-        text, pages, ocr = extract.extract(
-            sources, force_ocr, lambda d, t: job.update(done=d, total=t))
+        with reading:
+            text, pages, ocr = extract.extract(
+                sources, force_ocr, lambda d, t: job.update(done=d, total=t))
         if not text.strip():
             raise ValueError("No readable text was found.")
         langs = list(dict.fromkeys(lang for lang, _ in speech.segments(text)))

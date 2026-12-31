@@ -10,3 +10,11 @@ Turns a PDF, pictures (JPG, PNG) or pasted text into an MP3 you can play or down
 - Old Nepali fonts (Preeti, Kantipur, Sagarmatha, PCS Nepali, Himali) are converted to Unicode.
 - If the text looks wrong, tick **Read PDF pages as images**.
 - Speech uses Microsoft Edge's online voices: it needs internet, and the text is sent to Microsoft.
+
+## Render
+
+- Build command: `pip install -r requirements.txt`
+- Start command: `gunicorn app:app --workers 1 --threads 8 --timeout 300 --bind 0.0.0.0:$PORT`
+  (keep one worker: jobs are held in memory)
+- Environment variable: `APP_PASSWORD`. The app stays locked until it is set.
+- Uploads are limited to 25 MB and audio is deleted after an hour.

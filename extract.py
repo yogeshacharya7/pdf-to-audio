@@ -9,6 +9,8 @@ import pymupdf
 BASE = os.path.dirname(os.path.abspath(__file__))
 TESSDATA = os.path.join(BASE, "tessdata")
 OCR_LANGS = "eng+nep"
+# Free servers have little memory, so read pages at a lower resolution there.
+PDF_DPI, MAX_PIXELS = (200, 2400) if os.environ.get("RENDER") else (300, 3500)
 
 _mapper = npttf2utf.FontMapper(os.path.join(os.path.dirname(npttf2utf.__file__), "map.json"))
 # Old Nepali fonts store ASCII letters that only look like Nepali.
@@ -97,10 +99,10 @@ def _open(data, filetype):
 
 def _ocr_dpi(page, is_pdf):
     if is_pdf:
-        return 300
+        return PDF_DPI
     # Photos have no real page size: read them near their own resolution, within sensible limits.
     pixels = max([max(i["width"], i["height"]) for i in page.get_image_info()] or [2000])
-    return max(1, round(72 * min(3500, max(2000, pixels)) / max(page.rect.width, page.rect.height)))
+    return max(1, round(72 * min(MAX_PIXELS, max(2000, pixels)) / max(page.rect.width, page.rect.height)))
 
 
 def extract(files, force_ocr=False, progress=lambda done, total: None):
